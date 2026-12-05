@@ -36,7 +36,7 @@ jobs:
         run: |
           VER=$(grep '^version=' module/module.prop | cut -d= -f2)
           NAME="UniGL-Spoofer-${VER}.zip"
-          (cd module && zip -r9 "../$NAME" . -x '*.gitkeep')
+          (cd module && zip -r9 "../$NAME" .)
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
