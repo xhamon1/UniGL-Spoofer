@@ -150,7 +150,7 @@ function renderAppList(){
   const q=$('pkg').value.trim().toLowerCase(),box=$('applist');
   const hits=apps.filter(a=>!q||a.label.toLowerCase().includes(q)||a.pkg.toLowerCase().includes(q));
   box.innerHTML='';
-  hits.slice(0,80).forEach(a=>{
+  hits.forEach(a=>{
     const row=appEntry(a.pkg,false);
     row.onclick=()=>{$('pkg').value=a.pkg;box.style.display='none';};
     box.appendChild(row);
@@ -213,9 +213,9 @@ $('add').onclick=()=>{const p=$('pkg').value.trim(),f=$('newprof').value;
   if(!RX_PKG.test(p)||!f){toast('Invalid package or profile');return;}
   if(targets.some(t=>t[0].toLowerCase()===p.toLowerCase())){toast('This app is already in the list');return;}
   targets.push([p,f]);saveTargets();renderTargets();$('pkg').value='';$('applist').style.display='none';};
-$('pkg').addEventListener('focus',renderAppList);
+$('pkg').addEventListener('click',renderAppList);
 $('pkg').addEventListener('input',renderAppList);
-$('sys').addEventListener('change',async()=>{await loadApps();renderAppList();});
+$('sys').addEventListener('change',()=>{loadApps();});
 document.addEventListener('click',e=>{if(!$('picker').contains(e.target))$('applist').style.display='none';});
 $('cprof').onchange=onCustomChange;
 $('save').onclick=async()=>{
