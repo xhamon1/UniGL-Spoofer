@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.9
+- WebUI: the app picker now shows the app name, package name, and icon, with search and an option to include system apps
+- WebUI: apps in the target list show their name and icon too
+
 ## v0.1.8
 - WebUI: "Target Games" is now "Target Apps"
 - WebUI: added a hint about trying Full or Minimal when an app does not work

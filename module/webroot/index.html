@@ -15,6 +15,12 @@ button{background:var(--ac);color:var(--bg);border:0;font-weight:600}button.ghos
 .t{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid #8884;flex-wrap:wrap}.t:first-of-type{border-top:0}
 .t b{word-break:break-all;font-size:14px}.msg{position:fixed;left:16px;right:16px;bottom:16px;background:var(--fg);color:var(--bg);padding:10px 14px;border-radius:12px;display:none}
 .sp{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid #8884;font-size:14px}.sp:first-child{border-top:0}.sp span:first-child{color:var(--mut)}.sp span:last-child{text-align:right;word-break:break-word}
+.picker{position:relative;margin-top:8px}.picker input{width:100%}
+.applist{display:none;position:absolute;left:0;right:0;top:100%;margin-top:4px;max-height:50vh;overflow-y:auto;background:var(--card);border:1px solid var(--mut);border-radius:12px;z-index:5}
+.app{display:flex;gap:12px;align-items:center;padding:10px 12px;border-top:1px solid #8884}.app:first-child{border-top:0}.app.flat{padding:0;border:0}
+.ic{width:40px;height:40px;border-radius:10px;flex:none;object-fit:cover;background:#8883;display:flex;align-items:center;justify-content:center;font-weight:700}
+.app .tx{min-width:0}.app .l{font-size:15px;font-weight:600;word-break:break-word}.app .p{font-size:12px;color:var(--mut);word-break:break-all}
+.chk{display:block;margin-top:8px}.chk input{padding:0;border-radius:0;vertical-align:middle;margin-right:6px}
 .foot{text-align:center;color:var(--mut);font-size:13px;margin:6px 0 18px}.foot a{color:var(--ac)}
 .note{font-size:13px;color:var(--mut)}.note b{color:var(--fg)}.note p{margin:6px 0}
 </style></head><body>
@@ -22,8 +28,9 @@ button{background:var(--ac);color:var(--bg);border:0;font-weight:600}button.ghos
 <div class="sub">Changes apply the next time the app starts (force stop it first). The module must be enabled and Zygisk must be on.</div>
 
 <div class="card"><h2>Target apps</h2><div id="targets"></div>
- <div class="row"><input id="pkg" list="pkgs" placeholder="app package name" autocapitalize="off" autocomplete="off"><datalist id="pkgs"></datalist>
- <select id="newprof"></select><button id="add">Add</button></div></div>
+ <div class="picker" id="picker"><input id="pkg" placeholder="Search apps or type a package name" autocapitalize="off" autocomplete="off"><div class="applist" id="applist"></div></div>
+ <div class="row"><select id="newprof"></select><button id="add">Add</button></div>
+ <label class="note chk"><input type="checkbox" id="sys">Show system apps</label></div>
 
 <div class="card" id="specscard"><h2>Profile specs</h2>
  <div class="row" style="margin-top:0"><select id="specsel"></select></div>
@@ -108,11 +115,71 @@ function profileOptions(sel){
   h+=customs.map(n=>`<option value="${esc(n)}"${n===sel?' selected':''}>Custom: ${esc(n)}</option>`).join('');
   if(sel&&!BUILTIN_IDS.has(sel)&&!customs.includes(sel))h+=`<option value="${esc(sel)}" selected>(missing) ${esc(sel)}</option>`;
   return h;}
+let apps=[],appMap={};
+function parseJson(r){try{return typeof r==='string'?JSON.parse(r):r;}catch(e){return null;}}
+function fetchLabels(pkgs){
+  const m={};
+  if(window.ksu&&typeof ksu.getPackagesInfo==='function'){
+    const r=parseJson(ksu.getPackagesInfo(JSON.stringify(pkgs)));
+    if(Array.isArray(r))r.forEach(i=>{if(i&&i.packageName)m[i.packageName]=i.appLabel||'';});
+  }
+  return m;
+}
+function iconNode(pkg,label){
+  const img=document.createElement('img');
+  img.className='ic';img.loading='lazy';img.src='ksu://icon/'+pkg;
+  img.onerror=()=>{
+    const d=document.createElement('div');
+    d.className='ic';d.textContent=(label||pkg).charAt(0).toUpperCase();
+    if(img.parentNode)img.parentNode.replaceChild(d,img);
+  };
+  return img;
+}
+function appEntry(pkg,flat){
+  const info=appMap[pkg]||{pkg,label:''};
+  const box=document.createElement('div');
+  box.className=flat?'app flat':'app';
+  box.appendChild(iconNode(pkg,info.label));
+  const tx=document.createElement('div');tx.className='tx';
+  if(info.label){const l=document.createElement('div');l.className='l';l.textContent=info.label;tx.appendChild(l);}
+  const p=document.createElement('div');p.className=info.label?'p':'l';p.textContent=pkg;tx.appendChild(p);
+  box.appendChild(tx);
+  return box;
+}
+function renderAppList(){
+  const q=$('pkg').value.trim().toLowerCase(),box=$('applist');
+  const hits=apps.filter(a=>!q||a.label.toLowerCase().includes(q)||a.pkg.toLowerCase().includes(q));
+  box.innerHTML='';
+  hits.slice(0,80).forEach(a=>{
+    const row=appEntry(a.pkg,false);
+    row.onclick=()=>{$('pkg').value=a.pkg;box.style.display='none';};
+    box.appendChild(row);
+  });
+  box.style.display=hits.length?'block':'none';
+}
+async function loadApps(){
+  const sys=$('sys').checked;
+  let list=null;
+  if(window.ksu&&typeof ksu.listPackages==='function')list=parseJson(ksu.listPackages(sys?'all':'user'));
+  if(!Array.isArray(list)||!list.length){
+    const r=await sh(`pm list packages ${sys?'':'-3'} | sed 's/package://'`);
+    list=r.stdout.split('\n').map(x=>x.trim()).filter(Boolean);
+  }
+  const extra=targets.map(t=>t[0]).filter(x=>!list.includes(x));
+  const labels=fetchLabels(list.concat(extra));
+  const key=a=>(a.label||a.pkg).toLowerCase();
+  apps=list.map(x=>({pkg:x,label:labels[x]||''})).sort((a,b)=>key(a).localeCompare(key(b)));
+  appMap={};
+  apps.forEach(a=>{appMap[a.pkg]=a;});
+  extra.forEach(x=>{appMap[x]={pkg:x,label:labels[x]||''};});
+  renderTargets();
+}
 function renderTargets(){
   const el=$('targets');el.innerHTML=targets.length?'':'<div class="sub">No apps yet.</div>';
   targets.forEach(([pkg,prof],i)=>{
     const d=document.createElement('div');d.className='t';
-    d.innerHTML=`<b>${esc(pkg)}</b><span class="row" style="margin:0"><select></select><button class="ghost">Specs</button><button class="ghost">Stop</button><button class="bad">Remove</button></span>`;
+    d.innerHTML=`<span class="row" style="margin:0"><select></select><button class="ghost">Specs</button><button class="ghost">Stop</button><button class="bad">Remove</button></span>`;
+    d.insertBefore(appEntry(pkg,true),d.firstChild);
     const s=d.querySelector('select');s.innerHTML=profileOptions(prof);
     s.onchange=()=>{targets[i][1]=s.value;saveTargets();};
     const [bs,b1,b2]=d.querySelectorAll('button');
@@ -140,13 +207,16 @@ async function refresh(keepCustom){
   targets=parseTargets((await sh(`cat '${DIR}/targets.conf'`)).stdout);
   const np=$('newprof');np.innerHTML=profileOptions(BUILTIN[1][0]);
   renderTargets();renderCustomSelect(keepCustom);renderSpecSelect($('specsel').value);
-  const pk=await sh(`pm list packages -3 | sed 's/package://'`);
-  $('pkgs').innerHTML=pk.stdout.split('\n').filter(Boolean).sort().map(p=>`<option value="${esc(p)}">`).join('');
+  await loadApps();
 }
 $('add').onclick=()=>{const p=$('pkg').value.trim(),f=$('newprof').value;
   if(!RX_PKG.test(p)||!f){toast('Invalid package or profile');return;}
   if(targets.some(t=>t[0].toLowerCase()===p.toLowerCase())){toast('This app is already in the list');return;}
-  targets.push([p,f]);saveTargets();renderTargets();$('pkg').value='';};
+  targets.push([p,f]);saveTargets();renderTargets();$('pkg').value='';$('applist').style.display='none';};
+$('pkg').addEventListener('focus',renderAppList);
+$('pkg').addEventListener('input',renderAppList);
+$('sys').addEventListener('change',async()=>{await loadApps();renderAppList();});
+document.addEventListener('click',e=>{if(!$('picker').contains(e.target))$('applist').style.display='none';});
 $('cprof').onchange=onCustomChange;
 $('save').onclick=async()=>{
   let n=$('cprof').value;
