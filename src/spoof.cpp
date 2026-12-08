@@ -1,7 +1,14 @@
 #include "spoof.h"
 #include "hook.h"
+#include "procspoof.h"
 #include <android/log.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <sys/syscall.h>
+#include <sys/sysinfo.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -206,6 +213,190 @@ __attribute__((noinline)) void *h_dlsym(void *handle, const char *sym) {
     return r;
 }
 
+typedef int (*open_fn)(const char *, int, mode_t);
+typedef int (*openat_fn)(int, const char *, int, mode_t);
+typedef int (*open2_fn)(const char *, int);
+typedef int (*openat2_fn)(int, const char *, int);
+typedef FILE *(*fopen_fn)(const char *, const char *);
+typedef int (*sysinfo_fn)(struct sysinfo *);
+typedef long (*sysconf_fn)(int);
+
+open_fn o_open, o_open64;
+openat_fn o_openat, o_openat64;
+open2_fn o_open2;
+openat2_fn o_openat2;
+fopen_fn o_fopen, o_fopen64;
+sysinfo_fn o_sysinfo;
+sysconf_fn o_sysconf;
+
+bool ends_with(const char *s, const char *suffix) {
+    size_t a = strlen(s), b = strlen(suffix);
+    return a >= b && !strcmp(s + a - b, suffix);
+}
+
+enum FileKind { kNone, kCpuInfo, kMemInfo, kCpuFreq };
+
+FileKind classify(const char *path) {
+    if (!path || path[0] != '/') return kNone;
+    if (g_p.cpu_hardware[0] && !strcmp(path, "/proc/cpuinfo")) return kCpuInfo;
+    if (g_p.has_mem && !strcmp(path, "/proc/meminfo")) return kMemInfo;
+    if (g_p.has_cpu_freq && !strncmp(path, "/sys/devices/system/cpu/", 24) &&
+        (ends_with(path, "/cpuinfo_max_freq") || ends_with(path, "/scaling_max_freq")))
+        return kCpuFreq;
+    return kNone;
+}
+
+char *read_all_fd(int fd, size_t *len) {
+    size_t cap = 16384, n = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return nullptr;
+    for (;;) {
+        if (n + 4096 > cap) {
+            if (cap >= (1u << 20)) break;
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); return nullptr; }
+            buf = nb;
+        }
+        ssize_t r = read(fd, buf + n, cap - n - 1);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    buf[n] = 0;
+    *len = n;
+    return buf;
+}
+
+int memfd_with(const char *data, size_t len, int flags) {
+    int m = (int)syscall(__NR_memfd_create, "unigl", (flags & O_CLOEXEC) ? 1 : 0);
+    if (m < 0) return -1;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(m, data + off, len - off);
+        if (w <= 0) { close(m); return -1; }
+        off += (size_t)w;
+    }
+    lseek(m, 0, SEEK_SET);
+    return m;
+}
+
+int spoof_fd(const char *path, int flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY) return -1;
+    FileKind kind = classify(path);
+    if (kind == kNone || !o_open) return -1;
+    int real = o_open(path, O_RDONLY | O_CLOEXEC, 0);
+    if (real < 0) return -1;
+    int out = -1;
+    if (kind == kCpuFreq) {
+        char buf[32];
+        int n = snprintf(buf, sizeof(buf), "%u\n", g_p.cpu_max_freq_mhz * 1000u);
+        out = memfd_with(buf, (size_t)n, flags);
+    } else {
+        size_t len = 0, olen = 0;
+        char *src = read_all_fd(real, &len);
+        if (src) {
+            char *patched = kind == kCpuInfo ? patch_cpuinfo(src, len, g_p.cpu_hardware, &olen)
+                                             : patch_meminfo(src, len, g_p.mem_total_kb, &olen);
+            if (patched) {
+                out = memfd_with(patched, olen, flags);
+                free(patched);
+            }
+            free(src);
+        }
+    }
+    close(real);
+    return out;
+}
+
+int h_open(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : o_open(path, flags, mode);
+}
+
+int h_open64(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : (o_open64 ? o_open64(path, flags, mode) : o_open(path, flags, mode));
+}
+
+int h_openat(int dirfd, const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : o_openat(dirfd, path, flags, mode);
+}
+
+int h_openat64(int dirfd, const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : (o_openat64 ? o_openat64(dirfd, path, flags, mode) : o_openat(dirfd, path, flags, mode));
+}
+
+int h_open2(const char *path, int flags) {
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : o_open2(path, flags);
+}
+
+int h_openat2(int dirfd, const char *path, int flags) {
+    int fd = spoof_fd(path, flags);
+    return fd >= 0 ? fd : o_openat2(dirfd, path, flags);
+}
+
+FILE *open_stream(const char *path, const char *mode, fopen_fn orig) {
+    if (mode && mode[0] == 'r' && !strchr(mode, '+')) {
+        int fd = spoof_fd(path, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0));
+        if (fd >= 0) {
+            if (FILE *f = fdopen(fd, "r")) return f;
+            close(fd);
+        }
+    }
+    return orig(path, mode);
+}
+
+FILE *h_fopen(const char *path, const char *mode) { return open_stream(path, mode, o_fopen); }
+FILE *h_fopen64(const char *path, const char *mode) { return open_stream(path, mode, o_fopen64 ? o_fopen64 : o_fopen); }
+
+int h_sysinfo(struct sysinfo *si) {
+    int r = o_sysinfo(si);
+    if (r == 0 && si && g_p.has_mem) {
+        unsigned long unit = si->mem_unit ? si->mem_unit : 1;
+        si->totalram = (unsigned long)((uint64_t)g_p.mem_total_kb * 1024 / unit);
+    }
+    return r;
+}
+
+long h_sysconf(int name) {
+    if (g_p.has_mem && name == _SC_PHYS_PAGES) {
+        long page = o_sysconf(_SC_PAGESIZE);
+        if (page > 0) return (long)((uint64_t)g_p.mem_total_kb * 1024 / (uint64_t)page);
+    }
+    return o_sysconf(name);
+}
+
 void set_static_string(JNIEnv *env, jclass cls, const char *field, const char *value) {
     if (!value || !value[0]) return;
     jfieldID f = env->GetStaticFieldID(cls, field, "Ljava/lang/String;");
@@ -232,7 +423,7 @@ void spoof_java(JNIEnv *env) {
     env->DeleteLocalRef(c);
 }
 
-GotHook g_table[16];
+GotHook g_table[40];
 size_t g_table_n = 0;
 void add(const char *name, void *fn, int scope = 0) { g_table[g_table_n++] = {name, fn, scope}; }
 
@@ -247,7 +438,8 @@ void spoof_install(const Profile &p, JNIEnv *env) {
     const bool want_vk = g_p.vk_device_name[0] || g_p.has_vk_vendor || g_p.has_vk_device || g_p.has_vk_driver;
 
     if (want_prop) spoof_java(env);
-    if (!want_prop && !want_gl && !want_vk) return;
+    const bool want_file = g_p.cpu_hardware[0] || g_p.has_mem || g_p.has_cpu_freq;
+    if (!want_prop && !want_gl && !want_vk && !want_file) return;
 
     o_prop = (prop_get_fn)real_dlsym(RTLD_DEFAULT, "__system_property_get");
     real_dlopen_ext = (dlopen_ext_fn)real_dlsym(RTLD_DEFAULT, "android_dlopen_ext");
@@ -256,6 +448,19 @@ void spoof_install(const Profile &p, JNIEnv *env) {
     l_dlsym = (ldr_dlsym_fn)real_dlsym(RTLD_DEFAULT, "__loader_dlsym");
     if (void *egl = real_dlopen("libEGL.so", RTLD_NOW)) o_egl_gpa = (egl_gpa_fn)real_dlsym(egl, "eglGetProcAddress");
     if (void *vk = real_dlopen("libvulkan.so", RTLD_NOW)) o_vk_gipa = (vk_gipa_fn)real_dlsym(vk, "vkGetInstanceProcAddr");
+
+    if (want_file) {
+        o_open = (open_fn)real_dlsym(RTLD_DEFAULT, "open");
+        o_open64 = (open_fn)real_dlsym(RTLD_DEFAULT, "open64");
+        o_openat = (openat_fn)real_dlsym(RTLD_DEFAULT, "openat");
+        o_openat64 = (openat_fn)real_dlsym(RTLD_DEFAULT, "openat64");
+        o_open2 = (open2_fn)real_dlsym(RTLD_DEFAULT, "__open_2");
+        o_openat2 = (openat2_fn)real_dlsym(RTLD_DEFAULT, "__openat_2");
+        o_fopen = (fopen_fn)real_dlsym(RTLD_DEFAULT, "fopen");
+        o_fopen64 = (fopen_fn)real_dlsym(RTLD_DEFAULT, "fopen64");
+        o_sysinfo = (sysinfo_fn)real_dlsym(RTLD_DEFAULT, "sysinfo");
+        o_sysconf = (sysconf_fn)real_dlsym(RTLD_DEFAULT, "sysconf");
+    }
 
     g_table_n = 0;
     if (want_prop && o_prop) add("__system_property_get", (void *)h_prop_get);
@@ -269,6 +474,20 @@ void spoof_install(const Profile &p, JNIEnv *env) {
         add("vkGetPhysicalDeviceProperties2KHR", (void *)h_vk_props2khr);
         if (o_vk_gipa) add("vkGetInstanceProcAddr", (void *)h_vk_gipa);
     }
+    if (want_file && o_open && o_openat && o_fopen) {
+        add("open", (void *)h_open);
+        add("openat", (void *)h_openat);
+        add("fopen", (void *)h_fopen);
+        if (o_open64) add("open64", (void *)h_open64);
+        if (o_openat64) add("openat64", (void *)h_openat64);
+        if (o_open2) add("__open_2", (void *)h_open2);
+        if (o_openat2) add("__openat_2", (void *)h_openat2);
+        if (o_fopen64) add("fopen64", (void *)h_fopen64);
+    }
+    if (g_p.has_mem && o_sysinfo && o_sysconf) {
+        add("sysinfo", (void *)h_sysinfo);
+        add("sysconf", (void *)h_sysconf);
+    }
     add("dlsym", (void *)h_dlsym);
     add("dlopen", (void *)h_dlopen, 1);
     add("android_dlopen_ext", (void *)h_dlopen_ext, 1);
@@ -279,5 +498,5 @@ void spoof_install(const Profile &p, JNIEnv *env) {
     }
     got_hook_init(g_table, g_table_n, (void *)&spoof_install);
     got_hook_apply();
-    LOGI("installed: prop=%d gl=%d vk=%d hooks=%zu", want_prop, want_gl, want_vk, g_table_n);
+    LOGI("installed: prop=%d gl=%d vk=%d file=%d hooks=%zu", want_prop, want_gl, want_vk, want_file, g_table_n);
 }

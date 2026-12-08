@@ -45,7 +45,7 @@ button{background:var(--ac);color:var(--bg);border:0;font-weight:600}button.ghos
 
 <div class="card note"><h2>Full or Minimal?</h2>
 <p><b>Minimal</b> changes only the GPU strings (OpenGL ES renderer and vendor, Vulkan device name), the manufacturer, and the model. Start here.</p>
-<p><b>Full</b> changes everything Minimal does, plus the Vulkan vendor ID, brand, board, hardware, and SoC model/manufacturer. Use it only if Minimal does not unlock the graphics settings. Changing more properties can make some apps behave differently or crash.</p>
+<p><b>Full</b> changes everything Minimal does, plus the Vulkan vendor ID, brand, board, hardware, SoC model/manufacturer, CPU hardware string, total memory, and CPU max frequency. Use it only if Minimal does not unlock the graphics settings. Changing more properties can make some apps behave differently or crash.</p>
 <p>Sometimes apps need Full or Minimal.<br>If your choice doesn't work or the app force closes, try the other one.<br>For example, Monster Hunter Outlanders only needs the GPU strings, manufacturer, and model, which is Minimal.</p>
 <p><b>Custom</b> lets you write your own profile. Every key is optional, and an empty value leaves the real value untouched.</p></div>
 <div class="foot">Author: Amon<br><a id="tg" href="https://t.me/xhamon">Telegram: @xhamon</a></div>
@@ -72,6 +72,9 @@ build_board=
 build_hardware=
 build_soc_model=
 build_soc_manufacturer=
+cpu_hardware=
+mem_total_kb=
+cpu_max_freq_mhz=
 `;
 const NEW='__new__';
 const $=id=>document.getElementById(id);
@@ -85,7 +88,7 @@ function sh(cmd){return new Promise(res=>{
 const b64=s=>btoa(unescape(encodeURIComponent(s)));
 const writeFile=(p,c)=>sh(`echo '${b64(c)}' | base64 -d > '${p}'`);
 let tmr;function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(tmr);tmr=setTimeout(()=>m.style.display='none',2600);}
-const LABELS=[['build_brand','Brand'],['build_manufacturer','Manufacturer'],['build_model','Model'],['build_device','Device codename'],['build_product','Product name'],['build_board','Board'],['build_hardware','Hardware'],['build_soc_model','SoC model'],['build_soc_manufacturer','SoC manufacturer'],['gl_vendor','OpenGL vendor'],['gl_renderer','OpenGL renderer'],['gl_version','OpenGL version'],['gl_extensions_append','Extra GL extensions'],['vk_device_name','Vulkan device name'],['vk_vendor_id','Vulkan vendor ID'],['vk_device_id','Vulkan device ID'],['vk_driver_version','Vulkan driver version']];
+const LABELS=[['build_brand','Brand'],['build_manufacturer','Manufacturer'],['build_model','Model'],['build_device','Device codename'],['build_product','Product name'],['build_board','Board'],['build_hardware','Hardware'],['build_soc_model','SoC model'],['build_soc_manufacturer','SoC manufacturer'],['cpu_hardware','CPU hardware string'],['mem_total_kb','Total memory (kB)'],['cpu_max_freq_mhz','CPU max frequency (MHz)'],['gl_vendor','OpenGL vendor'],['gl_renderer','OpenGL renderer'],['gl_version','OpenGL version'],['gl_extensions_append','Extra GL extensions'],['vk_device_name','Vulkan device name'],['vk_vendor_id','Vulkan vendor ID'],['vk_device_id','Vulkan device ID'],['vk_driver_version','Vulkan driver version']];
 let customs=[],targets=[],delArmed=false;
 function parseConf(t){const o={};t.split('\n').forEach(l=>{l=l.trim();if(!l||l[0]==='#')return;const i=l.indexOf('=');if(i<0)return;o[l.slice(0,i).trim()]=l.slice(i+1).trim();});return o;}
 async function showSpecs(id){

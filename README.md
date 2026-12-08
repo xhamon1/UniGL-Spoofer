@@ -19,7 +19,7 @@ Settings are stored in `/data/adb/unigl/` (`targets.conf` and `profiles/*.conf`)
 Every profile comes in two flavors:
 
 - **Minimal**: GPU strings (OpenGL ES renderer and vendor, Vulkan device name), manufacturer, and model. Start here.
-- **Full**: Minimal plus Vulkan vendor ID, brand, board, hardware, and SoC model/manufacturer.
+- **Full**: Minimal plus Vulkan vendor ID, brand, board, hardware, SoC model/manufacturer, CPU hardware string, total memory, and CPU max frequency.
 
 Built-in profiles follow the top of the AnTuTu Android ranking (October 2026, global):
 
@@ -49,13 +49,16 @@ Every key is optional, and an empty value leaves the real value untouched. **Pro
 | Vulkan device name, vendor ID, device ID, driver version | hook on `vkGetPhysicalDeviceProperties(2/2KHR)` and `vkGetInstanceProcAddr` |
 | `android.os.Build` fields | JNI static fields |
 | `ro.product.*`, `ro.hardware`, `ro.board.platform`, `ro.soc.*` | hook on `__system_property_get` |
+| `/proc/cpuinfo` hardware line, `/proc/meminfo` total memory, `cpuinfo_max_freq` and `scaling_max_freq`, `sysinfo`, `sysconf(_SC_PHYS_PAGES)` | hook on `open`, `openat`, `fopen`, `sysinfo`, `sysconf` (Full profiles only) |
 
 ## Limitations
 
 - Only the app's own libraries are patched, not system libraries.
 - 64-bit only.
 - Libraries that use packed relocations (`DT_ANDROID_RELA`) are not hooked.
-- CPU cores, RAM, and refresh rate are not changed.
+- CPU core count and display refresh rate are not changed.
+- Memory reported through Android's Java APIs (for example `ActivityManager`) is not changed, only what the app reads natively.
+- The memory and frequency values in the bundled Full profiles are examples. Edit them in a custom profile to match your target.
 - Server-side checks cannot be bypassed.
 - Spoofing device info in online games may violate their terms of service.
 

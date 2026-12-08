@@ -19,11 +19,14 @@ const StrKey kStr[] = {
     S("build_device", b_device), S("build_product", b_product), S("build_board", b_board),
     S("build_hardware", b_hardware), S("build_soc_model", b_soc_model),
     S("build_soc_manufacturer", b_soc_manufacturer),
+    S("cpu_hardware", cpu_hardware),
 };
 const NumKey kNum[] = {
     N("vk_vendor_id", vk_vendor_id, has_vk_vendor),
     N("vk_device_id", vk_device_id, has_vk_device),
     N("vk_driver_version", vk_driver_version, has_vk_driver),
+    N("mem_total_kb", mem_total_kb, has_mem),
+    N("cpu_max_freq_mhz", cpu_max_freq_mhz, has_cpu_freq),
 };
 
 char *trim(char *s) {

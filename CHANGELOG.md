@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.10
+- Full profiles now also spoof the CPU hardware string, total memory, and CPU max frequency
+- Custom profiles accept `cpu_hardware`, `mem_total_kb`, and `cpu_max_freq_mhz`
+
 ## v0.1.9
 - WebUI: the app picker now shows the app name, package name, and icon, with search and an option to include system apps
 - WebUI: apps in the target list show their name and icon too

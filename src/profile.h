@@ -14,6 +14,10 @@ struct Profile {
 
     char b_model[64], b_brand[64], b_manufacturer[64], b_device[64], b_product[64];
     char b_board[64], b_hardware[64], b_soc_model[64], b_soc_manufacturer[64];
+
+    char cpu_hardware[128];
+    uint32_t mem_total_kb, cpu_max_freq_mhz;
+    bool has_mem, has_cpu_freq;
 };
 
 bool profile_parse(const char *text, Profile *out);
